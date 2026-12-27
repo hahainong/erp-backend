@@ -105,7 +105,7 @@ export type CashMovementInput = Omit<CreateCashTransactionDto, 'amount'> & {
 };
 
 /** Scalar fields of a movement that the debt and GL posters need. */
-interface MovementRow {
+export interface MovementRow {
   id: string;
   code: string;
   type: CashTxnType;
