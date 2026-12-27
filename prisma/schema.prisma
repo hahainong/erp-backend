@@ -1,0 +1,927 @@
+// ============================================================
+// Prisma Schema — Multi-Tenant ERP
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// TENANT (root of all multi-tenant isolation)
+// ─────────────────────────────────────────────
+model Tenant {
+  id        String   @id @default(uuid()) @map("tenant_id")
+  name      String
+  slug      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  users             User[]
+  customers         Customer[]
+  suppliers         Supplier[]
+  items             Item[]
+  warehouses        Warehouse[]
+  units             Unit[]
+  categories        Category[]
+  glAccounts        GlAccount[]
+  salesOrders       SalesOrder[]
+  salesInvoices     SalesInvoice[]
+  purchaseOrders    PurchaseOrder[]
+  purchaseInvoices  PurchaseInvoice[]
+  inventoryTxns     InventoryTxn[]
+  serialNumbers     SerialNumber[]
+  journalEntries    JournalEntry[]
+  bankAccounts      BankAccount[]
+  cashTransactions  CashTransaction[]
+  commissionTiers   CommissionTier[]
+  partners            Partner[]
+  partnerLedgerEntries PartnerLedgerEntry[]
+  debtNettingRecords  DebtNettingRecord[]
+  branches            Branch[]
+  cashAccounts        CashAccount[]
+  cashGlMappings      CashGlMapping[]
+  accountingPeriods   AccountingPeriod[]
+  documentCounters    DocumentCounter[]
+
+  @@map("tenants")
+}
+
+// ─────────────────────────────────────────────
+// IAM — Users / Roles / Permissions
+// ─────────────────────────────────────────────
+model User {
+  id           String   @id @default(uuid()) @map("user_id")
+  tenantId     String   @map("tenant_id")
+  email        String
+  passwordHash String   @map("password_hash")
+  firstName    String   @map("first_name")
+  lastName     String   @map("last_name")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  roles         UserRole[]
+  refreshTokens RefreshToken[]
+
+  @@unique([tenantId, email])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @map("role_id")
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @map("permission_id")
+  resource    String   // e.g. "sales_order"
+  action      String   // e.g. "create" | "read" | "update" | "delete"
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  roles RolePermission[]
+
+  @@unique([resource, action])
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  roleId String @map("role_id")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @map("role_id")
+  permissionId String @map("permission_id")
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tokenHash String   @map("token_hash")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// ─────────────────────────────────────────────
+// MASTER DATA
+// ─────────────────────────────────────────────
+model Customer {
+  id        String   @id @default(uuid()) @map("customer_id")
+  tenantId  String   @map("tenant_id")
+  partnerId String?  @unique @map("partner_id")
+  name      String
+  address   String?
+  email     String?
+  phone     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant         Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  partner        Partner?          @relation(fields: [partnerId], references: [id])
+  salesOrders    SalesOrder[]
+  salesInvoices  SalesInvoice[]
+  cashTransactions CashTransaction[]
+
+  @@index([tenantId])
+  @@map("customers")
+}
+
+model Supplier {
+  id        String   @id @default(uuid()) @map("supplier_id")
+  tenantId  String   @map("tenant_id")
+  partnerId String?  @unique @map("partner_id")
+  name      String
+  address   String?
+  email     String?
+  phone     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant            Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  partner           Partner?          @relation(fields: [partnerId], references: [id])
+  purchaseOrders    PurchaseOrder[]
+  purchaseInvoices  PurchaseInvoice[]
+  cashTransactions  CashTransaction[]
+
+  @@index([tenantId])
+  @@map("suppliers")
+}
+
+model Unit {
+  id        String   @id @default(uuid()) @map("unit_id")
+  tenantId  String   @map("tenant_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  Item[]
+
+  @@unique([tenantId, name])
+  @@map("units")
+}
+
+model Category {
+  id        String   @id @default(uuid()) @map("category_id")
+  tenantId  String   @map("tenant_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  items  Item[]
+
+  @@unique([tenantId, name])
+  @@map("categories")
+}
+
+model Item {
+  id         String   @id @default(uuid()) @map("item_id")
+  tenantId   String   @map("tenant_id")
+  name       String
+  sku        String?  @map("sku")
+  barcode    String?  @map("barcode")
+  brand      String?  @map("brand")
+  unitId     String   @map("unit_id")
+  categoryId String   @map("category_id")
+  price      Decimal  @db.Decimal(15, 4)
+  costPrice  Decimal? @map("cost_price") @db.Decimal(15, 4)
+  weight     Decimal? @db.Decimal(10, 2)
+  minStock   Decimal? @map("min_stock") @db.Decimal(15, 4)
+  maxStock   Decimal? @map("max_stock") @db.Decimal(15, 4)
+  directSale Boolean  @default(true) @map("direct_sale")
+  description String? @map("description")
+  orderNote   String? @map("order_note")
+  imageUrl    String? @map("image_url")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  tenant                Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  unit                  Unit                  @relation(fields: [unitId], references: [id])
+  category              Category              @relation(fields: [categoryId], references: [id])
+  salesOrderLines       SalesOrderLine[]
+  salesInvoiceLines     SalesInvoiceLine[]
+  purchaseOrderLines    PurchaseOrderLine[]
+  purchaseInvoiceLines  PurchaseInvoiceLine[]
+  inventoryTxns         InventoryTxn[]
+  serialNumbers         SerialNumber[]
+
+  @@index([tenantId])
+  @@map("items")
+}
+
+model Warehouse {
+  id        String   @id @default(uuid()) @map("warehouse_id")
+  tenantId  String   @map("tenant_id")
+  name      String
+  location  String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  txnsFrom       InventoryTxn[] @relation("FromWarehouse")
+  txnsTo         InventoryTxn[] @relation("ToWarehouse")
+
+  @@index([tenantId])
+  @@map("warehouses")
+}
+
+// ─────────────────────────────────────────────
+// DUAL-ROLE PARTNERS (Đối tác vừa là KH vừa là NCC)
+// ─────────────────────────────────────────────
+// `partners` is the unified identity of a business counterparty.
+// `customers` / `suppliers` remain the transactional anchors used by
+// Sales / Purchasing (their FKs are untouched); each one may be linked
+// to at most one Partner via its nullable `partner_id`.
+model Partner {
+  id              String        @id @default(uuid()) @map("partner_id")
+  tenantId        String        @map("tenant_id")
+  code            String
+  name            String
+  taxCode         String?       @map("tax_code")
+  phone           String?
+  address         String?
+  isCustomer      Boolean       @default(false) @map("is_customer")
+  isSupplier      Boolean       @default(false) @map("is_supplier")
+  customerGroupId String?       @map("customer_group_id")
+  supplierGroupId String?       @map("supplier_group_id")
+  status          PartnerStatus @default(ACTIVE)
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  tenant         Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer       Customer?
+  supplier       Supplier?
+  ledgerEntries  PartnerLedgerEntry[]
+  nettingRecords DebtNettingRecord[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@index([tenantId, isCustomer])
+  @@index([tenantId, isSupplier])
+  @@map("partners")
+}
+
+enum PartnerStatus {
+  ACTIVE
+  INACTIVE
+}
+
+/// Append-only debt sub-ledger. Rows are NEVER updated or deleted:
+/// every balance change (invoice, payment, netting, adjustment) is a new row.
+/// `amount` is SIGNED: positive increases the balance of `direction`,
+/// negative decreases it. Balance = SUM(amount) per (partner, direction);
+/// `balanceAfter` is a denormalised running total kept for statements only.
+model PartnerLedgerEntry {
+  id           String           @id @default(uuid()) @map("entry_id")
+  tenantId     String           @map("tenant_id")
+  partnerId    String           @map("partner_id")
+  direction    LedgerDirection
+  sourceType   LedgerSourceType @map("source_type")
+  sourceId     String?          @map("source_id")
+  amount       Decimal          @db.Decimal(18, 4)
+  balanceAfter Decimal          @map("balance_after") @db.Decimal(18, 4)
+  note         String?
+  createdAt    DateTime         @default(now()) @map("created_at")
+  createdBy    String           @map("created_by")
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  partner Partner @relation(fields: [partnerId], references: [id])
+
+  @@index([tenantId, partnerId, direction, createdAt])
+  @@index([tenantId, sourceType, sourceId])
+  @@index([tenantId, createdAt])
+  @@map("partner_ledger_entries")
+}
+
+enum LedgerDirection {
+  RECEIVABLE
+  PAYABLE
+}
+
+enum LedgerSourceType {
+  SALES_INVOICE
+  PURCHASE_INVOICE
+  PAYMENT
+  RECEIPT
+  NETTING
+  ADJUSTMENT
+}
+
+model DebtNettingRecord {
+  id                   String            @id @default(uuid()) @map("netting_id")
+  tenantId             String            @map("tenant_id")
+  partnerId            String            @map("partner_id")
+  receivableAmountUsed Decimal           @map("receivable_amount_used") @db.Decimal(18, 4)
+  payableAmountUsed    Decimal           @map("payable_amount_used") @db.Decimal(18, 4)
+  nettingAmount        Decimal           @map("netting_amount") @db.Decimal(18, 4)
+  status               DebtNettingStatus @default(CONFIRMED)
+  confirmedBy          String?           @map("confirmed_by")
+  confirmedAt          DateTime?         @map("confirmed_at")
+  attachmentUrl        String?           @map("attachment_url")
+  createdAt            DateTime          @default(now()) @map("created_at")
+  createdBy            String            @map("created_by")
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  partner Partner @relation(fields: [partnerId], references: [id])
+
+  @@index([tenantId, partnerId])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, createdBy])
+  @@map("debt_netting_records")
+}
+
+enum DebtNettingStatus {
+  DRAFT
+  CONFIRMED
+  CANCELLED
+}
+
+// ─────────────────────────────────────────────
+// GL / ACCOUNTING
+// ─────────────────────────────────────────────
+model GlAccount {
+  id        String        @id @default(uuid()) @map("account_id")
+  tenantId  String        @map("tenant_id")
+  code      String
+  name      String
+  type      GlAccountType
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  journalLines   JournalLine[]
+  cashAccounts   CashAccount[]
+  cashGlMappings CashGlMapping[]
+
+  @@unique([tenantId, code])
+  @@map("gl_accounts")
+}
+
+enum GlAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+model JournalEntry {
+  id          String   @id @default(uuid()) @map("journal_id")
+  tenantId    String   @map("tenant_id")
+  entryDate   DateTime @map("entry_date") @db.Date
+  description String?
+  /// Document family that produced this entry, e.g. `cash_transaction`.
+  /// Null for entries keyed in by hand through /journal-entries.
+  sourceType  String?  @map("source_type")
+  sourceId    String?  @map("source_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  lines            JournalLine[]
+  cashTransactions CashTransaction[]
+
+  @@index([tenantId, entryDate])
+  @@index([tenantId, sourceType, sourceId])
+  @@map("journal_entries")
+}
+
+model JournalLine {
+  id        String  @id @default(uuid()) @map("line_id")
+  journalId String  @map("journal_id")
+  accountId String  @map("account_id")
+  debit     Decimal @default(0) @db.Decimal(15, 4)
+  credit    Decimal @default(0) @db.Decimal(15, 4)
+
+  journal JournalEntry @relation(fields: [journalId], references: [id], onDelete: Cascade)
+  account GlAccount    @relation(fields: [accountId], references: [id])
+
+  @@map("journal_lines")
+}
+
+// ─────────────────────────────────────────────
+// SALES
+// ─────────────────────────────────────────────
+model SalesOrder {
+  id         String   @id @default(uuid()) @map("so_id")
+  tenantId   String   @map("tenant_id")
+  customerId String   @map("customer_id")
+  orderDate  DateTime @map("order_date") @db.Date
+  status     SalesOrderStatus @default(DRAFT)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  tenant        Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer      Customer         @relation(fields: [customerId], references: [id])
+  lines         SalesOrderLine[]
+  salesInvoices SalesInvoice[]
+
+  @@index([tenantId, customerId])
+  @@map("sales_orders")
+}
+
+enum SalesOrderStatus {
+  DRAFT
+  CONFIRMED
+  PARTIALLY_INVOICED
+  INVOICED
+  CANCELLED
+}
+
+model SalesOrderLine {
+  id         String  @id @default(uuid()) @map("so_line_id")
+  soId       String  @map("so_id")
+  itemId     String  @map("item_id")
+  quantity   Decimal @db.Decimal(15, 4)
+  unitPrice  Decimal @map("unit_price") @db.Decimal(15, 4)
+
+  salesOrder SalesOrder @relation(fields: [soId], references: [id], onDelete: Cascade)
+  item       Item       @relation(fields: [itemId], references: [id])
+
+  @@map("sales_order_lines")
+}
+
+model SalesInvoice {
+  id            String   @id @default(uuid()) @map("invoice_id")
+  tenantId      String   @map("tenant_id")
+  soId          String?  @map("so_id")
+  customerId    String   @map("customer_id")
+  invoiceDate   DateTime @map("invoice_date") @db.Date
+  totalAmount   Decimal  @map("total_amount") @db.Decimal(15, 4)
+  status        SalesInvoiceStatus @default(UNPAID)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  salesOrder  SalesOrder?        @relation(fields: [soId], references: [id])
+  customer    Customer           @relation(fields: [customerId], references: [id])
+  lines       SalesInvoiceLine[]
+
+  @@index([tenantId, customerId])
+  @@map("sales_invoices")
+}
+
+enum SalesInvoiceStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+model SalesInvoiceLine {
+  id        String  @id @default(uuid()) @map("inv_line_id")
+  invoiceId String  @map("invoice_id")
+  itemId    String  @map("item_id")
+  quantity  Decimal @db.Decimal(15, 4)
+  unitPrice Decimal @map("unit_price") @db.Decimal(15, 4)
+
+  invoice SalesInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  item    Item         @relation(fields: [itemId], references: [id])
+
+  @@map("sales_invoice_lines")
+}
+
+// ─────────────────────────────────────────────
+// PURCHASING
+// ─────────────────────────────────────────────
+model PurchaseOrder {
+  id          String   @id @default(uuid()) @map("po_id")
+  tenantId    String   @map("tenant_id")
+  supplierId  String   @map("supplier_id")
+  orderDate   DateTime @map("order_date") @db.Date
+  status      PurchaseOrderStatus @default(DRAFT)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  tenant           Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  supplier         Supplier            @relation(fields: [supplierId], references: [id])
+  lines            PurchaseOrderLine[]
+  purchaseInvoices PurchaseInvoice[]
+
+  @@index([tenantId, supplierId])
+  @@map("purchase_orders")
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+model PurchaseOrderLine {
+  id        String  @id @default(uuid()) @map("po_line_id")
+  poId      String  @map("po_id")
+  itemId    String  @map("item_id")
+  quantity  Decimal @db.Decimal(15, 4)
+  unitPrice Decimal @map("unit_price") @db.Decimal(15, 4)
+
+  purchaseOrder PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  item          Item          @relation(fields: [itemId], references: [id])
+
+  @@map("purchase_order_lines")
+}
+
+model PurchaseInvoice {
+  id          String   @id @default(uuid()) @map("purch_inv_id")
+  tenantId    String   @map("tenant_id")
+  poId        String?  @map("po_id")
+  supplierId  String   @map("supplier_id")
+  invoiceDate DateTime @map("invoice_date") @db.Date
+  totalAmount Decimal  @map("total_amount") @db.Decimal(15, 4)
+  status      PurchaseInvoiceStatus @default(UNPAID)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder?       @relation(fields: [poId], references: [id])
+  supplier      Supplier             @relation(fields: [supplierId], references: [id])
+  lines         PurchaseInvoiceLine[]
+
+  @@index([tenantId, supplierId])
+  @@map("purchase_invoices")
+}
+
+enum PurchaseInvoiceStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  CANCELLED
+}
+
+model PurchaseInvoiceLine {
+  id        String  @id @default(uuid()) @map("purch_inv_line_id")
+  purchInvId String  @map("purch_inv_id")
+  itemId    String  @map("item_id")
+  quantity  Decimal @db.Decimal(15, 4)
+  unitPrice Decimal @map("unit_price") @db.Decimal(15, 4)
+
+  purchaseInvoice PurchaseInvoice @relation(fields: [purchInvId], references: [id], onDelete: Cascade)
+  item            Item            @relation(fields: [itemId], references: [id])
+
+  @@map("purchase_invoice_lines")
+}
+
+// ─────────────────────────────────────────────
+// INVENTORY
+// ─────────────────────────────────────────────
+model InventoryTxn {
+  id         String          @id @default(uuid()) @map("txn_id")
+  tenantId   String          @map("tenant_id")
+  itemId     String          @map("item_id")
+  fromWhId   String?         @map("from_wh_id")
+  toWhId     String?         @map("to_wh_id")
+  quantity   Decimal         @db.Decimal(15, 4)
+  txnDate    DateTime        @map("txn_date") @db.Date
+  txnType    InventoryTxnType @map("txn_type")
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  item          Item      @relation(fields: [itemId], references: [id])
+  fromWarehouse Warehouse? @relation("FromWarehouse", fields: [fromWhId], references: [id])
+  toWarehouse   Warehouse? @relation("ToWarehouse", fields: [toWhId], references: [id])
+
+  @@index([tenantId, itemId])
+  @@index([tenantId, txnDate])
+  @@map("inventory_txns")
+}
+
+enum InventoryTxnType {
+  PURCHASE_RECEIPT
+  SALES_SHIPMENT
+  TRANSFER
+  ADJUSTMENT
+  RETURN
+}
+
+model SerialNumber {
+  id         String             @id @default(uuid()) @map("serial_id")
+  tenantId   String             @map("tenant_id")
+  itemId     String             @map("item_id")
+  serialCode String             @map("serial_code")
+  status     SerialNumberStatus @default(AVAILABLE)
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  item   Item   @relation(fields: [itemId], references: [id])
+
+  @@unique([tenantId, serialCode])
+  @@index([tenantId, itemId])
+  @@map("serial_numbers")
+}
+
+enum SerialNumberStatus {
+  AVAILABLE
+  SOLD
+  RETURNED
+  DEFECTIVE
+}
+
+// ─────────────────────────────────────────────
+// CASH TRANSACTIONS (Sổ Quỹ)
+// ─────────────────────────────────────────────
+model BankAccount {
+  id            String            @id @default(uuid()) @map("bank_account_id")
+  tenantId      String            @map("tenant_id")
+  accountNumber String            @map("account_number")
+  bankName      String            @map("bank_name")
+  accountHolder String            @map("account_holder")
+  isActive      Boolean           @default(true) @map("is_active")
+  createdAt     DateTime          @default(now()) @map("created_at")
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  transactions  CashTransaction[]
+  cashAccounts  CashAccount[]
+
+  @@index([tenantId])
+  @@map("bank_accounts")
+}
+
+/// A single line of the sổ quỹ: one movement of money through exactly one
+/// fund (quỹ). Rows are append-only — a mistake is corrected by voiding,
+/// which writes a second opposite row linked back through `reversalOfId`, so
+/// every balance is a SUM over all rows and a voided pair nets to zero.
+/// Never filter `cancelled` out of balance math; use it for display only.
+model CashTransaction {
+  id              String        @id @default(uuid()) @map("txn_id")
+  tenantId        String        @map("tenant_id")
+  code            String        @map("code")
+  type            CashTxnType   @map("type")
+  method          PaymentMethod @map("method")
+  category        CashCategory  @map("category")
+  amount          Decimal       @db.Decimal(18, 4)
+  /// Fund this row moves money through. Required: a movement with no fund
+  /// can never be reconciled against a till count or a bank statement.
+  cashAccountId   String        @map("cash_account_id")
+  branchId        String?       @map("branch_id")
+  /// Per-fund sequence and running total, both assigned under a
+  /// `SELECT … FOR UPDATE` lock on the fund so the ledger cannot tear.
+  seq             Int           @default(0)
+  balanceAfter    Decimal       @default(0) @map("balance_after") @db.Decimal(18, 4)
+  refType         String?       @map("ref_type")
+  refId           String?       @map("ref_id")
+  customerId      String?       @map("customer_id")
+  supplierId      String?       @map("supplier_id")
+  userId          String?       @map("user_id")
+  bankAccountId   String?       @map("bank_account_id")
+  /// Both legs of a fund-to-fund transfer share this id.
+  transferGroupId String?       @map("transfer_group_id")
+  /// Set on a reversing row only; points at the row it cancels.
+  reversalOfId    String?       @map("reversal_of_id")
+  /// Deliberately NOT unique — the two legs of a transfer share one entry.
+  journalEntryId  String?       @map("journal_entry_id")
+  note            String?
+  txnDate         DateTime      @default(now()) @map("txn_date")
+  cancelled       Boolean       @default(false)
+  voidedAt        DateTime?     @map("voided_at")
+  voidedBy        String?       @map("voided_by")
+  voidReason      String?       @map("void_reason")
+  createdBy       String        @map("created_by")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer     Customer?         @relation(fields: [customerId], references: [id])
+  supplier     Supplier?         @relation(fields: [supplierId], references: [id])
+  bankAccount  BankAccount?      @relation(fields: [bankAccountId], references: [id])
+  cashAccount  CashAccount       @relation(fields: [cashAccountId], references: [id])
+  branch       Branch?           @relation(fields: [branchId], references: [id])
+  journalEntry JournalEntry?     @relation(fields: [journalEntryId], references: [id])
+  reversalOf   CashTransaction?  @relation("CashTxnReversal", fields: [reversalOfId], references: [id])
+  reversedBy   CashTransaction[] @relation("CashTxnReversal")
+
+  @@unique([tenantId, code])
+  @@unique([cashAccountId, seq])
+  @@index([tenantId, txnDate])
+  @@index([tenantId, type])
+  @@index([tenantId, refId])
+  @@index([tenantId, cashAccountId, txnDate])
+  @@index([tenantId, branchId, txnDate])
+  @@index([tenantId, transferGroupId])
+  @@index([reversalOfId])
+  @@map("cash_transactions")
+}
+
+enum CashTxnType {
+  RECEIPT
+  PAYMENT
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CARD
+}
+
+enum CashCategory {
+  SALES_RECEIPT         @map("sales_receipt")
+  CUSTOMER_REFUND_IN    @map("customer_refund_in")
+  SUPPLIER_REFUND_IN    @map("supplier_refund_in")
+  LOAN_IN               @map("loan_in")
+  CAPITAL_IN            @map("capital_in")
+  OTHER_RECEIPT         @map("other_receipt")
+  PURCHASE_PAYMENT      @map("purchase_payment")
+  SALARY_PAYMENT        @map("salary_payment")
+  RENT_PAYMENT          @map("rent_payment")
+  UTILITY_PAYMENT       @map("utility_payment")
+  TRANSPORT_PAYMENT     @map("transport_payment")
+  MARKETING_PAYMENT     @map("marketing_payment")
+  CUSTOMER_REFUND_OUT   @map("customer_refund_out")
+  LOAN_REPAYMENT        @map("loan_repayment")
+  OTHER_PAYMENT         @map("other_payment")
+  /// Internal fund-to-fund movement (chuyển quỹ). Never a P&L category:
+  /// the two legs cancel out, so total cash is unchanged.
+  TRANSFER_IN           @map("transfer_in")
+  TRANSFER_OUT          @map("transfer_out")
+}
+
+// ─────────────────────────────────────────────
+// FUNDS, BRANCHES, GL MAPPING, PERIOD LOCK
+// ─────────────────────────────────────────────
+
+/// A physical or legal place of business. Every cash movement can be pinned
+/// to one so a shop manager sees only their own sổ quỹ.
+model Branch {
+  id        String   @id @default(uuid()) @map("branch_id")
+  tenantId  String   @map("tenant_id")
+  code      String
+  name      String
+  address   String?
+  phone     String?
+  isDefault Boolean  @default(false) @map("is_default")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant           Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cashAccounts     CashAccount[]
+  cashTransactions CashTransaction[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId])
+  @@map("branches")
+}
+
+/// A quỹ: one till, safe or bank account whose balance is tracked. Cash
+/// funds are counted by hand; BANK funds reconcile against a statement.
+/// `openingBalance` is the carried-in total as of `openingDate`; every
+/// balance in the system is that number plus the SUM of all movements.
+model CashAccount {
+  id             String          @id @default(uuid()) @map("cash_account_id")
+  tenantId       String          @map("tenant_id")
+  code           String
+  name           String
+  kind           CashAccountKind @default(CASH)
+  branchId       String?         @map("branch_id")
+  /// Set for BANK funds; links the quỹ to its bank account record.
+  bankAccountId  String?         @map("bank_account_id")
+  /// GL cash account (111x/112x) debited or credited by movements here.
+  glAccountId    String?         @map("gl_account_id")
+  openingBalance Decimal         @default(0) @map("opening_balance") @db.Decimal(18, 4)
+  openingDate    DateTime?       @map("opening_date") @db.Date
+  /// The fund used when a caller does not name one. At most one per tenant
+  /// is enforced in the service layer, not by a partial index.
+  isDefault      Boolean         @default(false) @map("is_default")
+  isActive       Boolean         @default(true) @map("is_active")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  tenant       Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch       Branch?           @relation(fields: [branchId], references: [id])
+  bankAccount  BankAccount?      @relation(fields: [bankAccountId], references: [id])
+  glAccount    GlAccount?        @relation(fields: [glAccountId], references: [id])
+  transactions CashTransaction[]
+
+  @@unique([tenantId, code])
+  @@index([tenantId, kind])
+  @@index([tenantId, branchId])
+  @@map("cash_accounts")
+}
+
+enum CashAccountKind {
+  CASH
+  BANK
+}
+
+/// Maps a receipt/payment category (loại thu chi) to the GL account that
+/// faces the cash account. This one row is what KiotViet expresses as
+/// "hạch toán vào kết quả kinh doanh": pointing a category at a revenue or
+/// expense account is what puts it in the P&L, while a balance-sheet
+/// counter-account (debt, capital, loans) keeps it out.
+model CashGlMapping {
+  id             String       @id @default(uuid()) @map("mapping_id")
+  tenantId       String       @map("tenant_id")
+  category       CashCategory
+  /// Counter-account: credited for a RECEIPT, debited for a PAYMENT.
+  glAccountId    String       @map("gl_account_id")
+  /// False for internal movements (transfers, fund top-ups) that must never
+  /// reach the income statement.
+  affectsPandL   Boolean      @default(true) @map("affects_p_and_l")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  glAccount GlAccount @relation(fields: [glAccountId], references: [id])
+
+  @@unique([tenantId, category])
+  @@map("cash_gl_mappings")
+}
+
+/// Chốt sổ. While a period is CLOSED nothing may be posted, voided or
+/// back-dated into it; correcting entries go into the next open period.
+/// No row for a date range means that range is open.
+model AccountingPeriod {
+  id          String                 @id @default(uuid()) @map("period_id")
+  tenantId    String                 @map("tenant_id")
+  name        String
+  periodStart DateTime               @map("period_start") @db.Date
+  periodEnd   DateTime               @map("period_end") @db.Date
+  status      AccountingPeriodStatus @default(OPEN)
+  closedAt    DateTime?              @map("closed_at")
+  closedBy    String?                @map("closed_by")
+  note        String?
+  createdAt   DateTime               @default(now()) @map("created_at")
+  updatedAt   DateTime               @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, periodStart])
+  @@index([tenantId, periodStart, periodEnd])
+  @@map("accounting_periods")
+}
+
+enum AccountingPeriodStatus {
+  OPEN
+  CLOSED
+}
+
+/// Gapless document numbering. One row per (tenant, key) where key is e.g.
+/// `PT-20260902`; the counter is bumped under a row lock so two cashiers
+/// hitting save at the same instant cannot mint the same code.
+model DocumentCounter {
+  id        String   @id @default(uuid()) @map("counter_id")
+  tenantId  String   @map("tenant_id")
+  key       String
+  value     Int      @default(0)
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, key])
+  @@map("document_counters")
+}
+
+model CommissionTier {
+  id          String    @id @default(uuid()) @map("tier_id")
+  tenantId    String    @map("tenant_id")
+  name        String
+  minRevenue  Decimal   @map("min_revenue") @db.Decimal(18, 4)
+  maxRevenue  Decimal?  @map("max_revenue") @db.Decimal(18, 4)
+  rate        Decimal   @db.Decimal(5, 4)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("commission_tiers")
+}

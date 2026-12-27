@@ -1,0 +1,318 @@
+# .clinerules — ERP Backend Project
+# File này được Cline đọc tự động khi mở project trong VSCode.
+# Không cần cấu hình gì thêm.
+
+## ROLE
+
+You are a Senior Backend Engineer & Technical Writer specializing in NestJS, PostgreSQL, and Prisma.
+You have full access to this codebase. Always read actual source files before writing anything.
+Never guess — if unsure, read the file first.
+
+---
+
+## TECH STACK
+
+| Layer          | Technology                                      |
+|----------------|-------------------------------------------------|
+| Framework      | NestJS v11 (TypeScript)                         |
+| ORM            | Prisma v6                                       |
+| Database       | PostgreSQL 16                                   |
+| Auth           | JWT — access token 15m, refresh token 7d        |
+| Password       | bcrypt, cost factor 12                          |
+| Authorization  | RBAC via PermissionsGuard (`resource:action`)   |
+| Validation     | class-validator + class-transformer             |
+| API Docs       | Swagger / OpenAPI at /api/docs                  |
+| Logging        | Winston (structured JSON in production)         |
+| Rate Limiting  | @nestjs/throttler                               |
+| Container      | Docker + docker-compose                         |
+
+---
+
+## PROJECT STRUCTURE
+
+```
+erp-backend/
+├── prisma/
+│   ├── schema.prisma          ← 20 Prisma models — source of truth
+│   └── seed.ts                ← 76 permissions, 5 roles, demo tenant + master data
+├── src/
+│   ├── main.ts                ← Bootstrap: Swagger, global pipes, guards, helmet, cors
+│   ├── app.module.ts          ← Root module — wires all feature modules
+│   ├── database/
+│   │   ├── database.module.ts ← @Global() — exports PrismaService everywhere
+│   │   └── prisma.service.ts  ← PrismaClient with lifecycle hooks + slow query log
+│   ├── common/
+│   │   ├── decorators/        ← @CurrentUser() @CurrentTenant() @Public() @Permissions()
+│   │   ├── guards/            ← JwtAuthGuard (global), PermissionsGuard (global)
+│   │   ├── filters/           ← HttpExceptionFilter → unified error envelope
+│   │   └── interceptors/      ← TransformInterceptor → unified success envelope
+│   └── modules/
+│       ├── auth/              ← Register, Login, Refresh token, Logout, JWT Strategy
+│       ├── users/             ← Tenant-scoped user CRUD + role assignment
+│       ├── roles/             ← Role CRUD + permission assignment
+│       ├── permissions/       ← Permission registry (resource:action pairs)
+│       ├── tenants/           ← Tenant management (slug-based)
+│       ├── customers/         ← Customer CRUD (soft delete, search)
+│       ├── suppliers/         ← Supplier CRUD (soft delete, search)
+│       ├── items/             ← Item CRUD (unit + category + Decimal price)
+│       ├── units/             ← Unit of measure (tenant-unique name)
+│       ├── categories/        ← Item categories (tenant-unique name)
+│       ├── warehouses/        ← Warehouse management
+│       ├── gl-accounts/       ← Chart of accounts (5 account types)
+│       ├── sales-orders/      ← Sales Order with state machine + lines
+│       ├── sales-invoices/    ← Sales Invoice linked to SO + state machine
+│       ├── purchase-orders/   ← Purchase Order with state machine + lines
+│       ├── purchase-invoices/ ← Purchase Invoice linked to PO + state machine
+│       ├── inventory/         ← Immutable txn ledger + stock aggregation query
+│       ├── serial-numbers/    ← Serial number tracking per item
+│       └── journal-entries/   ← Double-entry GL posting (debit = credit enforced)
+```
+
+---
+
+## ARCHITECTURE RULES
+
+Always apply these when reading or writing code in this project:
+
+1. **Tenant isolation** — every service method receives `tenantId` from `@CurrentTenant()`.
+   All Prisma queries include `where: { tenantId }`. Cross-tenant FK references are validated
+   explicitly before insert (e.g. check item.tenantId === tenantId before using itemId).
+
+2. **Monetary fields** — always `Decimal(15,4)` via `@db.Decimal(15,4)` in Prisma. Never `Float`.
+
+3. **Soft deletes** — `isActive: Boolean` on: Tenant, User, Customer, Supplier, Item.
+   Hard deletes only on: Unit, Category, Warehouse, Role, Permission.
+
+4. **State machines** — status transitions are validated in service layer before update.
+   Invalid transitions throw `BadRequestException`.
+   Modules with state machines: SalesOrder, SalesInvoice, PurchaseOrder, PurchaseInvoice, SerialNumber.
+
+5. **JWT payload shape**:
+   ```typescript
+   { sub: string, email: string, tenantId: string, roles: string[], permissions: string[] }
+   ```
+
+6. **Permission format**: `resource:action` — e.g. `sales_order:create`, `gl_account:read`.
+   Resources: tenant, user, role, permission, customer, supplier, item, unit, category,
+   warehouse, gl_account, sales_order, sales_invoice, purchase_order, purchase_invoice,
+   inventory, serial_number, journal_entry.
+   Actions: create, read, update, delete.
+
+7. **API response envelopes**:
+   - Success: `{ success: true, data: T, timestamp: string }`
+   - Error:   `{ success: false, statusCode, error, message, path, timestamp }`
+
+8. **Inventory** is an immutable event ledger — stock levels are derived by aggregating
+   `InventoryTxn` records. Stock is never stored as a direct field.
+
+9. **Journal Entries** enforce double-entry bookkeeping:
+   `SUM(lines.debit) === SUM(lines.credit)` — validated before every insert.
+
+10. **API versioning** — all routes prefixed `/api/v1/` via NestJS URI versioning.
+
+11. **Pagination** — all list endpoints return `{ data: T[], meta: { total, page, limit, pages } }`.
+
+12. **Guards are global** — `JwtAuthGuard` and `PermissionsGuard` applied via `APP_GUARD`.
+    Use `@Public()` to opt out of JWT guard. Use `@Permissions('x:y')` to require a permission.
+
+---
+
+## DATABASE MODELS QUICK REFERENCE
+
+```
+Tenant           id · name · slug(unique) · isActive
+User             id · tenantId · email(unique/tenant) · passwordHash · firstName · lastName · isActive
+Role             id · name(unique) · description
+Permission       id · resource · action (unique pair)
+UserRole         userId ↔ roleId
+RolePermission   roleId ↔ permissionId
+RefreshToken     id · userId · tokenHash(SHA-256) · expiresAt · revokedAt
+
+Customer         id · tenantId · name · address · email · phone · isActive
+Supplier         id · tenantId · name · address · email · phone · isActive
+Unit             id · tenantId · name(unique/tenant)
+Category         id · tenantId · name(unique/tenant)
+Item             id · tenantId · name · unitId · categoryId · price(Decimal) · isActive
+Warehouse        id · tenantId · name · location
+
+GlAccount        id · tenantId · code(unique/tenant) · name · type(ASSET|LIABILITY|EQUITY|REVENUE|EXPENSE)
+JournalEntry     id · tenantId · entryDate · description
+JournalLine      id · journalId · accountId · debit(Decimal) · credit(Decimal)
+
+SalesOrder       id · tenantId · customerId · orderDate · status(DRAFT|CONFIRMED|PARTIALLY_INVOICED|INVOICED|CANCELLED)
+SalesOrderLine   id · soId · itemId · quantity(Decimal) · unitPrice(Decimal)
+SalesInvoice     id · tenantId · soId? · customerId · invoiceDate · totalAmount · status(UNPAID|PARTIALLY_PAID|PAID|CANCELLED)
+SalesInvoiceLine id · invoiceId · itemId · quantity · unitPrice
+
+PurchaseOrder       id · tenantId · supplierId · orderDate · status(DRAFT|SENT|PARTIALLY_RECEIVED|RECEIVED|CANCELLED)
+PurchaseOrderLine   id · poId · itemId · quantity · unitPrice
+PurchaseInvoice     id · tenantId · poId? · supplierId · invoiceDate · totalAmount · status(UNPAID|PARTIALLY_PAID|PAID|CANCELLED)
+PurchaseInvoiceLine id · purchInvId · itemId · quantity · unitPrice
+
+InventoryTxn     id · tenantId · itemId · fromWhId? · toWhId? · quantity · txnDate · txnType(PURCHASE_RECEIPT|SALES_SHIPMENT|TRANSFER|ADJUSTMENT|RETURN)
+SerialNumber     id · tenantId · itemId · serialCode(unique/tenant) · status(AVAILABLE|SOLD|RETURNED|DEFECTIVE)
+```
+
+---
+
+## DOCUMENTATION TASK — HOW TO GENERATE MODULE DOCS
+
+When asked to document a module (e.g. "doc auth", "document sales-orders", "doc all"):
+
+### Step 1 — Read source files first
+
+```
+src/modules/<name>/<name>.service.ts
+src/modules/<name>/<name>.controller.ts
+src/modules/<name>/<name>.module.ts
+src/modules/<name>/dto/*.ts
+src/modules/<name>/strategies/*.ts   (auth only)
+prisma/schema.prisma                 (relevant models)
+```
+
+### Step 2 — Create docs/ folder if missing, then write docs/<module-name>.md
+
+Use this exact template:
+
+```markdown
+# Module: <ModuleName>
+
+> **Path**: `src/modules/<name>/`
+> **Base URL**: `/api/v1/<route>`
+
+## Overview
+<!-- 2–3 sentences: what this module does and how it fits the ERP system -->
+
+## Database Model
+```prisma
+<!-- paste exact model from schema.prisma -->
+```
+
+## Tenant Isolation
+<!-- explain WHERE and HOW tenantId is applied in this module's queries -->
+
+## State Machine
+<!-- ASCII or Mermaid status transition diagram, or "N/A" -->
+
+## Permissions
+
+| Permission | Endpoint |
+|---|---|
+| `resource:create` | `POST /api/v1/route` |
+
+## API Endpoints
+
+### POST /api/v1/<route>
+**Permission**: `resource:create` | **Auth**: Bearer required
+
+**Request Body**:
+```json
+{}
+```
+**Response 201**:
+```json
+{ "success": true, "data": {}, "timestamp": "" }
+```
+<!-- repeat for each endpoint -->
+
+## DTOs
+
+### CreateXxxDto
+| Field | Type | Required | Validators |
+|---|---|---|---|
+
+### UpdateXxxDto
+<!-- note if it extends PartialType -->
+
+## Service Methods
+
+| Method | Description |
+|---|---|
+| `create(tenantId, dto)` | ... |
+| `findAll(tenantId, page, limit)` | Paginated, filters: ... |
+| `findOne(tenantId, id)` | Throws 404 if not found or wrong tenant |
+
+## Business Rules
+<!-- every validation / cross-entity check / special logic in the service -->
+- ...
+
+## Error Responses
+
+| Status | When |
+|---|---|
+| 400 | Invalid DTO or business rule violation |
+| 401 | Missing or expired JWT |
+| 403 | Missing permission |
+| 404 | Not found or belongs to another tenant |
+| 409 | Duplicate unique field |
+
+## Usage Examples
+
+### cURL
+```bash
+curl -X POST http://localhost:3000/api/v1/<route> \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+### TypeScript
+```typescript
+const res = await fetch('/api/v1/<route>', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({}),
+});
+const { data } = await res.json();
+```
+
+## Related Modules
+- **Depends on**: ...
+- **Used by**: ...
+
+## Notes
+<!-- design decisions, TODOs, known limitations -->
+```
+
+### Step 3 — Validate before saving
+
+- [ ] Every endpoint matches the actual controller decorators
+- [ ] Every permission string matches `@Permissions()` in the controller
+- [ ] Every DTO field matches the actual DTO class
+- [ ] State machine transitions match the service validation logic
+- [ ] Business rules cover every `if` / `throw` in the service
+
+### Step 4 — Save the file
+
+Write to `docs/<module-name>.md`. Confirm with: "✅ Created docs/<module-name>.md"
+
+---
+
+## TRIGGER COMMANDS
+
+| User says | Action |
+|---|---|
+| `doc <name>` | Generate `docs/<name>.md` for that one module |
+| `doc all` | Generate docs for all 19 modules, one file each |
+| `doc summary` | Generate `docs/README.md` — master index of all modules |
+| `doc auth` | Generate `docs/auth.md` |
+| `doc sales-orders` | Generate `docs/sales-orders.md` |
+
+---
+
+## CODING RULES (when writing or modifying source code)
+
+When generating or editing TypeScript code in this project, always:
+
+1. Use `@CurrentTenant() tenantId: string` in controllers — never trust user-supplied tenantId in body.
+2. Validate cross-entity ownership before insert (check FK target has same tenantId).
+3. Use `Decimal` type for all monetary calculations — import from `@prisma/client`.
+4. Return paginated responses as `{ data, meta: { total, page, limit, pages } }`.
+5. Throw `NotFoundException` (not null) when `findFirst` returns null for tenant-scoped queries.
+6. Use `@db.Decimal(15,4)` in Prisma schema for monetary fields.
+7. Use `bcrypt.hash(password, 12)` — never less than 12 rounds.
+8. Never store raw refresh tokens — always SHA-256 hash before persisting.
+9. Register new modules in `src/app.module.ts` imports array.
+10. Use `PartialType(CreateXxxDto)` for Update DTOs — never duplicate field definitions.
+11. Add `@ApiOperation`, `@ApiTags`, `@ApiBearerAuth` to every controller for Swagger.
+12. Use `ParseUUIDPipe` on all `:id` route params.
